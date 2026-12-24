@@ -3,8 +3,8 @@
 Ruby-харнесс для скриншот-артефактов. Каждая страница открывается в headless
 Chrome (cuprite/ferrum), для каждого состояния пишутся два артефакта —
 полностраничный PNG и нормализованный HTML — в `artifacts/<target>/`.
-Сравнение и отчёт делает гем [twinshot](../../../twinshot) (см. корневой
-`twinshot.yml`).
+Сравнение и отчёт делает гем [twinshot](https://rubygems.org/gems/twinshot)
+(см. корневой `twinshot.yml`).
 
 - **rails** — upstream once-campfire (бенчмарк-копия в `../bench-workspace/once-campfire`).
 - **crails** — форк в корне репо (`..`).
@@ -42,9 +42,12 @@ TARGET=rails bin/run -n /test_renders_room/  # фильтр по одному т
 | `PARITY_ARTIFACTS`| `artifacts/<target>`         | Куда писать артефакты (для второго базлайн-прогона).                   |
 | `PARITY_SEED`     | `20260302`                   | Seed minitest: фиксированный порядок тестов ⇒ одинаковая контаминация. |
 | `PARITY_KEEP`     | –                            | `=1` — не удалять сид-каталог таргета (`tmp/seed-crails-*`) после прогона. |
+| `PARITY_RUBY`     | `command -v ruby`            | Интерпретатор харнесса и oracle-таргета (по умолчанию — ruby из `PATH`). |
 
-Руби — системный asdf-инсталлятор напрямую (`~/.asdf/installs/ruby/4.0.7/bin/ruby`);
-asdf-шимы не используются. `bin/run` сам чистит `GEM_HOME`/`GEM_PATH` и пр.
+Руби — `ruby >= 3.4.5` из `PATH` (asdf/rvm активированный); `PARITY_RUBY`
+пинит конкретный интерпретатор (напр. прямой инсталлятор `~/.asdf/installs/ruby/<ver>/bin/ruby`,
+миная шимы — чище для дочерних процессов oracle-таргета). `bin/run` сам чистит
+`GEM_HOME`/`GEM_PATH` и пр.
 
 Сид: `../bench-workspace/once-campfire-verification/fixtures/default/` —
 копируется в свежий каталог на каждый прогон (БД + файлы), внешние endpoint'ы

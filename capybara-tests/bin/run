@@ -10,7 +10,11 @@ if [[ "${1:-}" == "--target" ]]; then TARGET="$2"; shift 2; fi
 case "$TARGET" in rails|crails) ;; *) echo "unknown target: $TARGET" >&2; exit 2 ;; esac
 export TARGET
 
-export PARITY_RUBY="${PARITY_RUBY:-$HOME/.asdf/installs/ruby/4.0.7/bin/ruby}"
+# Ruby парити-харнесса: любой ruby >= 3.4.5 из PATH (asdf/rvm/системный).
+# PARITY_RUBY пинит конкретный интерпретатор (напр. прямой инсталлятор asdf,
+# минуя шимы) — путь без шимов чище для дочерних процессов oracle-таргета.
+export PARITY_RUBY="${PARITY_RUBY:-$(command -v ruby || true)}"
+if [[ -z "$PARITY_RUBY" ]]; then echo "ruby not found in PATH" >&2; exit 2; fi
 export PATH="$(dirname "$PARITY_RUBY"):$PATH"
 # Strip the inherited bundler context too: when we're spawned from an outer
 # `bundle exec` (e.g. twinshot generate), BUNDLE_GEMFILE/BUNDLER_SETUP point

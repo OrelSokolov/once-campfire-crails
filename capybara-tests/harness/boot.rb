@@ -10,7 +10,9 @@ module Parity
   # Boots the parity target locally against a fresh copy of the shared seed.
   module Boot
     RAILS_ROOT = File.join(REPO_ROOT, "bench-workspace", "once-campfire")
-    RUBY = ENV["PARITY_RUBY"] || File.join(Dir.home, ".asdf", "installs", "ruby", "4.0.7", "bin", "ruby")
+    # Запущенный интерпретатор (не шима) — портабельный дефолт; PARITY_RUBY
+    # из окружения пинит конкретный.
+    RUBY = ENV["PARITY_RUBY"] || RbConfig.ruby
     CHROME = %w[/usr/bin/google-chrome /usr/bin/chromium /snap/bin/chromium].find { |path| File.executable?(path) }
 
     class NotReady < StandardError; end

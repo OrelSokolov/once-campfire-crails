@@ -5,11 +5,11 @@
 # Запуск из capybara-tests: cd capybara-tests && bundle exec twinshot ...
 oracle:
   path: capybara-tests/artifacts/rails
-  generate: cd capybara-tests && PARITY_RUBY=$HOME/.rvm/rubies/ruby-3.4.5/bin/ruby TARGET=rails bin/run
+  generate: cd capybara-tests && TARGET=rails bin/run
 
 current:
   path: capybara-tests/artifacts/crails
-  generate: cd capybara-tests && PARITY_RUBY=$HOME/.rvm/rubies/ruby-3.4.5/bin/ruby TARGET=crails bin/run
+  generate: cd capybara-tests && TARGET=crails bin/run
 
 png:
   max_diff_ratio: 0.002
