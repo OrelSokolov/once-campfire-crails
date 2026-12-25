@@ -44,7 +44,7 @@ class LiveTest < ParityTest
     end
 
     message = message_with_text("Live: edit me")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find(".message__edit-btn").click
     editor = message.find("[aria-label='Edit message']", match: :first)
     editor.click
@@ -74,7 +74,7 @@ class LiveTest < ParityTest
       sign_in_as!(:jason)
       open_room!(Parity::ROOMS.fetch(:hq))
       message = message_with_text("Live: boost me")
-      message.find("summary").click
+      open_message_actions!(message)
       message.find("[data-emoji='👍']").click
       assert_selector ".boost", wait: 10
     end
@@ -94,7 +94,7 @@ class LiveTest < ParityTest
     end
 
     message = message_with_text("Live: delete me")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find(".message__edit-btn").click
     # Deletion lives inside the open editor: a button wired to the delete form.
     accept_confirm do

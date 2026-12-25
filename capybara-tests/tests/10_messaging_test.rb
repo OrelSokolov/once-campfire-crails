@@ -49,8 +49,11 @@ class MessagingTest < ParityTest
   def test_editing_own_message
     send_message!("Parity: edit me in place")
     message = message_with_text("Parity: edit me in place")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find(".message__edit-btn").click
+    # The edit form loads into the message's lazy turbo-frame; wait for the
+    # editor before scripting its value (it is not there synchronously).
+    assert_selector "[aria-label='Edit message']", wait: 10
     page.execute_script(<<~JS)
       const editor = document.querySelector("[aria-label='Edit message']")
       editor.value = "Parity: edited in place"
@@ -69,7 +72,7 @@ class MessagingTest < ParityTest
   def test_deleting_own_message
     send_message!("Parity: doomed")
     message = message_with_text("Parity: doomed")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find(".message__edit-btn").click
     # Deletion lives inside the open editor: a button wired to the delete form.
     accept_confirm do
@@ -82,7 +85,7 @@ class MessagingTest < ParityTest
   def test_quick_boosting_with_an_emoji
     open_room!(Parity::ROOMS.fetch(:designers))
     message = message_with_text("Nobody boosted this one.")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find("[data-emoji='👍']").click
     assert_selector ".boost", wait: 10
     settled_snap("quick-boost", mask_times: true)
@@ -91,7 +94,7 @@ class MessagingTest < ParityTest
   def test_custom_boost_with_text
     open_room!(Parity::ROOMS.fetch(:designers))
     message = message_with_text("Nobody boosted this one.")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find(".message__boost-btn").click
     # The boost input has no placeholder; target it inside the boost form.
     find(".boost__form input[type='text']").set("parity boost")
@@ -103,7 +106,7 @@ class MessagingTest < ParityTest
   def test_reply_prefills_the_composer
     open_room!(Parity::ROOMS.fetch(:designers))
     message = message_with_text("Who's reviewing the copy?")
-    message.find("summary").click
+    open_message_actions!(message)
     message.find("button[aria-label='Reply']").click
     assert_selector "lexxy-editor#message_body"
     settled_snap("reply-prefill", mask_times: true)

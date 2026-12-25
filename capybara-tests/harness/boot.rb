@@ -121,6 +121,12 @@ module Parity
         # point the target explicitly at its own bundle.
         "BUNDLE_GEMFILE" => File.join(RAILS_ROOT, "Gemfile"),
         "SECRET_KEY_BASE" => Parity.seed_env.fetch("SECRET_KEY_BASE"),
+        # VAPID: the benchmark harness passes the seed's keys into the app env
+        # (--env-file reference.env); without them the oracle renders an empty
+        # vapid-public-key meta on every page (config/initializers/vapid.rb
+        # falls back to credentials, which don't exist in the parity env).
+        "VAPID_PUBLIC_KEY" => Parity.seed_env.fetch("VAPID_PUBLIC_KEY", ""),
+        "VAPID_PRIVATE_KEY" => Parity.seed_env.fetch("VAPID_PRIVATE_KEY", ""),
         "DISABLE_SSL" => "true",
         "SKIP_TELEMETRY" => "true",
         "APP_VERSION" => "parity",
@@ -158,6 +164,10 @@ module Parity
       env = {
         "CRAILS_ENV" => "production",
         "SECRET_KEY_BASE" => Parity.seed_env.fetch("SECRET_KEY_BASE"),
+        # Как у rails-стороны: сидовые VAPID-ключи в env (мета vapid-public-key
+        # должна совпасть с ораклом; без env crails рендерит credentials-фолбэк).
+        "VAPID_PUBLIC_KEY" => Parity.seed_env.fetch("VAPID_PUBLIC_KEY", ""),
+        "VAPID_PRIVATE_KEY" => Parity.seed_env.fetch("VAPID_PRIVATE_KEY", ""),
         # Как у rails-стороны: прогон по plain http, force_ssl отключён.
         "DISABLE_SSL" => "true",
         "DATABASE_URL" => "sqlite3://#{File.join(data_dir, 'db', 'production.sqlite3')}",
@@ -167,7 +177,9 @@ module Parity
         "WEB_CONCURRENCY" => "1",
         "RAILS_LOG_LEVEL" => "warn",
       }
-      server = launch(File.join(REPO_ROOT, "bin", "app"), [], cwd: REPO_ROOT, env:, log_file: server_log)
+      # -b 127.0.0.1: дефолтный «localhost» на macOS биндится только на ::1,
+      # а wait_ready/cuprite ходят на IPv4-лупбек (как в benchmark/local_run.rb).
+      server = launch(File.join(REPO_ROOT, "bin", "app"), ["serve", "-b", "127.0.0.1"], cwd: REPO_ROOT, env:, log_file: server_log)
       begin
         base_url = "http://127.0.0.1:#{port}"
         wait_ready(base_url, "crails", server_log, timeout: 60)

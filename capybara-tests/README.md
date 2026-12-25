@@ -53,6 +53,33 @@ TARGET=rails bin/run -n /test_renders_room/  # фильтр по одному т
 копируется в свежий каталог на каждый прогон (БД + файлы), внешние endpoint'ы
 (push/webhook) карантируются на `127.0.0.1:9`.
 
+## Подготовка окружения (свежая машина)
+
+1. **Сид харнесса** — `ruby bin/seed` в `../bench-workspace/once-campfire-verification/`
+   (нужен docker; образ reference собирается при первом запуске).
+2. **Oracle** — `rake download[rails]`, затем `bundle install` и
+   `SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile` в
+   `../bench-workspace/once-campfire/` (без прекомпиляции — 404 на digest-ассетах).
+3. **Ассеты crails** — `public/assets/` должен содержать сборку, дайджесты
+   которой совпадают со статическим `app/views/importmap.html` (пин
+   дайджестов Rails-оракула). Таковой является прекомпилированная сборка
+   самого оракла (шаг 2):
+   `cp -r ../bench-workspace/once-campfire/public/assets/. public/assets/`.
+   Ассеты из сборки Express (`bin/build-assets.js`) дают другие дайджесты —
+   JS-контроллеры не догружаются, сообщения остаются `visibility: hidden`.
+4. **Патч оракла** — `harness/oracle-parity.patch`, два хунка:
+   - nil-guard на `message.creator` в `message_fragment_cache_key`: с 2026-10-08
+     (74381e8) апстрим 500-ит всю страницу комнаты с удалённым автором, вместо
+     эталонной заглушки «Failed to load message content»;
+   - `rate_limit to: 25` в `SessionsController`: лимит апстрима (10 логинов /
+     3 мин на IP) на быстрой машине пробивается сьютом, идущим с одного
+     127.0.0.1 (~2 мин на полный прогон).
+   Применять `git -C ../bench-workspace/once-campfire apply
+   capybara-tests/harness/oracle-parity.patch` на чистом чекауте.
+5. **bin/app** — `crystal build src/app.cr -o bin/app --release` из корня
+   (без `-Dwithout_mt`: Process.fork удалён из stdlib Crystal 1.22; parity-бут
+   идёт на stdlib-транспорте одним процессом).
+
 ## Сьют
 
 `tests/01..11_*_test.rb` — minitest + capybara. Порядок фиксирован seed'ом.

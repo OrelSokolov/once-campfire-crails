@@ -35,8 +35,8 @@ Capybara.register_driver :parity_cuprite do |app|
     timeout: 20,
     # Page-level uncaught errors (e.g. aborted prefetch fetches) are app
     # noise; the suite asserts on the DOM instead.
-    js_errors: false,
-    extensions: [PARITY_NO_VT_JS],
+    js_errors: ENV["PARITY_JS_ERRORS"] == "1",
+    extensions: [PARITY_NO_VT_JS] + (ENV["PARITY_CAPTURE_CONSOLE"] == "1" ? [File.join(Parity::SUITE_ROOT, "harness", "capture-console.js")] : []),
     env: { "TZ" => "UTC" })
 end
 
@@ -140,6 +140,16 @@ module ParityHelpers
     set_editor_value("<div>#{text}</div>")
     find("button[name='send']").click
     message_with_text!(text)
+  end
+
+  # Открыть меню действий сообщения. На машинах, где headless Chrome матчит
+  # (hover: hover)/(pointer: fine) (macOS), summary до ховера имеет opacity: 0
+  # и cuprite считает его невидимым; ховер поднимает opacity (transition
+  # 150ms+150ms — find с retry его дожидается). На старых окружениях
+  # (pointer: coarse, opacity 0.5) ховер безвреден.
+  def open_message_actions!(message)
+    message.hover
+    message.find("summary").click
   end
 
   def set_editor_value(html)

@@ -17,7 +17,12 @@ module Parity
       # Wall-clock noise: messages created during the run carry real
       # timestamps that can never match across runs or targets.
       out.gsub!(%r{(\bdatetime=")[^"]*(")}) { Regexp.last_match(1) + "__TIME__" + Regexp.last_match(2) }
+      # JS-localized <time> titles: the browser locale decides the format
+      # (en: 12/24/26, 2:54 AM; ru: 24.12.2026, 02:54; other locales similar).
+      # The two targets generate minutes apart — mask every date/time shape
+      # so the wall clock never leaks into the structural diff.
       out.gsub!(%r{(\btitle=")(\d{2}/\d{2}/\d{2}, \d{1,2}:\d{2} [AP]M)(")}) { Regexp.last_match(1) + "__TIME__" + Regexp.last_match(3) }
+      out.gsub!(%r{(\btitle=")(\d{1,2}\.\d{1,2}\.\d{4}(?: г\.)?(?:, \d{1,2}:\d{2}(?::\d{2})?)?)(")}) { Regexp.last_match(1) + "__TIME__" + Regexp.last_match(3) }
       out.gsub!(%r{(\bdata-(?:message-timestamp|message-updated-at|sort-value|refresh-room-loaded-at-value)=")[^"]*(")}) do
         Regexp.last_match(1) + "__EPOCH__" + Regexp.last_match(2)
       end
