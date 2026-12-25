@@ -6,6 +6,37 @@
 
 ## Статус
 
+**ЗАКРЫТО (2026-12-24, macOS/arm64, Crystal 1.22.3): найден первопричина и фикс.**
+Это НЕ баг кучи/драйвера DB: это miscompile вызова `__wrap_around_destroy(0, ->{...})`
+в `ActiveRecord::Base#destroy` (lib/active_record_cr/src/persistence.cr) при
+виртуальном (STI-родительском) ресивере — тот же класс бага, что уже был
+задокументирован для `__wrap_around_save` (см. комментарий-воркараунд в
+persistence.cr:61-66). Замыкание `destroy` заканчивалось на
+`self.new_record = false` — сеттер из `property?` возвращает `Bool`, поэтому
+тип литерала — `Proc(Bool)`, а параметр — `Proc(Nil)`. Компилятор принимает
+вызов, но кодогенерирует диспетчеризацию, сравнивающую runtime type id
+замыкания с `_Proc(Nil):type_id` — константное неравенство, все ветки мертвы,
+падение в `brk #1` (EXC_BREAKPOINT / SIGTRAP; на Linux 1.21 тот же miscompile
+манифестировался как прыжок в мусорный контекст в DB::Statement#exec —
+«rsi=1, fault address 0x5» из форензики ниже). Ресивер-условие: destroy на
+STI-родителе (`Room` с подклассами Rooms::Open/Closed/Direct) — `Message#destroy`
+(лист) не страдает. Триггер в сьюте: Room::DestroyJob из cleanup-ветки
+`test_new_room_appears_live_in_another_sessions_sidebar`.
+
+Фикс: хвостовой `nil` в замыкании destroy (как у save/update/create),
+active_record_cr 0.1.28. Автономный репродюсер:
+`script/destroy_repro.cr` (крash на чистом сиде за секунды, без очереди/HTTP).
+
+Синтетический минимальный repro для crystal-lang/crystal НЕ получен
+(`->{ ... Bool }` в параметр `Proc(Nil)` на union-ресивере в изоляции
+компилируется и работает корректно) — нужен репорт с приложением-репродюсером
+или дальнейшая минимизация.
+
+---
+
+Ниже — исходная форензика (Linux/Crystal 1.21.1, октябрь 2026), сохранена
+для истории.
+
 **Минимальный автономный repro ещё НЕ получен.** Проверенные синтетики
 (`repro.cr`, итерации v1–v3: churn фибер + Channel/select/timeout + GC
 давление + HTTP-сервер с обрывающимися клиентами + пул SQLite с WAL)

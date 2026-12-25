@@ -62,9 +62,16 @@ class MessagesERB
   # Oracle MessagesHelper#message_tag: the message div. The data-*
   # attribute order is the oracle's raw byte order (client-message-id
   # last); the tag builder emits kwargs order, so the port builds the
-  # open tag literally.
+  # open tag literally. Appends straight into the render buffer (Rails
+  # block-helper semantics): open tag, the block's `<%= %>`s (they append
+  # to the same buffer), closing tag — no intermediate String#+ copies
+  # of the ~8 KB body (notes/allocations-profile.md); the empty
+  # SafeString keeps the `<%= message_tag … do %>` call site a no-op.
   def message_tag(message : Message, &)
-    ERB::SafeString.new(message_open_tag(message) + capture { yield }.to_s + "</div>\n")
+    __erb_out(message_open_tag(message))
+    yield
+    __erb_out("</div>\n")
+    ERB::SafeString.new("")
   end
 
   # local_datetime (gem): a <time> filled in client-side by LocalTime.
@@ -99,13 +106,20 @@ class MessagesERB
   # Oracle MessagesHelper#message_presentation: attachment / sound / text.
   # Text is wrapped in the lexxy-content wrapper
   # (layouts/action_text/contents/_content), attachments are not.
+  # Appends straight into the render buffer (the single template call
+  # site is `<%= message_presentation … %>`): no String#+ copies of the
+  # presentation body (notes/allocations-profile.md).
   def message_presentation(message : Message) : ERB::SafeString
     if @attachment.nil? && @sound.nil?
-      ERB::SafeString.new(%(<div class="lexxy-content">\n) + @presentation_html +
-        (@presentation_html.ends_with?("\n") ? "" : "\n") + %(</div>\n))
+      __erb_out(%(<div class="lexxy-content">\n))
+      __erb_out(@presentation_html)
+      __erb_out("\n") unless @presentation_html.ends_with?("\n")
+      __erb_out(%(</div>\n))
     else
-      ERB::SafeString.new(@presentation_html + "\n")
+      __erb_out(@presentation_html)
+      __erb_out("\n")
     end
+    ERB::SafeString.new("")
   end
 
   def room_at_message_path(room : Room, message : Message) : String

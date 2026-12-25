@@ -80,7 +80,8 @@ module ChatLayout
   # everything around it is layouts/application.html.erb.
   def self.chat_nav(room : Room, ua : String = "", origin : String = "") : String
     viewer = Current.user
-    String.build do |io|
+    # capacity: measured output ≈ 4.3 KB (nav chip + involvement bell).
+    String.build(capacity: 8192) do |io|
       noun = "room"
       io << %(<span class="btn btn--reversed btn--faux room--current">\n)
       io << %(<h1 class="room__contents txt-medium overflow-ellipsis">\n)
@@ -1223,9 +1224,14 @@ module ChatLayout
 
   # String wrapper over messages_to (rooms#show: the result goes into
   # message_area).
+  # capacity: measured message_dom ≈ 8 KB apiece (fixed DOM scaffold +
+  # body; see notes/allocations-profile.md) — kills the doubling-growth
+  # realloc chain (Boehm realloc = new allocation + memcpy).
   def self.messages_html(messages : Array(Message), epoch : String,
                          room : Room? = nil, base_url : String = "") : String
-    String.build { |io| messages_to(io, messages, epoch, room, base_url) }
+    String.build(capacity: messages.size * 8192) do |io|
+      messages_to(io, messages, epoch, room, base_url)
+    end
   end
 
   # The whole message-area (optimistic template + .messages + stream
@@ -1238,7 +1244,9 @@ module ChatLayout
     # messages_helper.rb:16 — messages_page_url_value: room_messages_url(room)
     # (absolute URL: the JS paginator does new URL(value) with no base).
     page_url = base_url.empty? ? route_path("room_messages", room.id) : "#{base_url}#{route_path("room_messages", room.id)}"
-    String.build do |io|
+    # capacity: html + the ~3.3 KB optimistic-template/composer wrapper
+    # (measured, notes/allocations-profile.md).
+    String.build(capacity: messages_html.bytesize + 4096) do |io|
       io << %(<div id="message-area" class="message-area" contents="true" data-controller="messages presence drop-target" )
       io << %(data-action="turbo:before-stream-render@document-&gt;messages#beforeStreamRender keydown.up@document-&gt;messages#editMyLastMessage dragenter-&gt;drop-target#dragenter dragover-&gt;drop-target#dragover drop-&gt;drop-target#drop visibilitychange@document-&gt;presence#visibilityChanged" )
       io << %(data-messages-first-of-day-class="message--first-of-day" data-messages-formatted-class="message--formatted" )
