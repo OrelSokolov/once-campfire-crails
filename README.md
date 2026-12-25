@@ -261,6 +261,31 @@ the load generator), `BENCH_ROUNDS`, `BENCH_DURATION`, `REBUILD=1`,
 `benchmarks/<UTC-timestamp>-<apps>/`; the working tree of cloned repos,
 the verifier and the seed live in gitignored `bench-workspace/`.
 
+### macOS: benchmarks run inside the Docker Desktop VM
+
+`rake benchmark:crails` (or `rake benchmark[go]` etc.) on a Mac runs the
+official docker flow: the whole harness (bench/compare.rb, app containers,
+the static musl loadgen) runs inside the Docker Desktop VM with
+`--network host` and CPU pinning, so every app is measured in the same
+envelope. Results land in `benchmarks/<UTC-timestamp>-<apps>/`. Numbers are
+self-consistent within one machine but not comparable with bare-metal
+Linux runs. Knobs: `BENCH_ROUNDS`, `BENCH_DURATION`, `BENCH_ROUTES`,
+`BENCH_SERVER_CPUS`/`BENCH_CLIENT_CPUS`, `REBUILD=1`, `DRY_RUN=1`.
+
+> [!WARNING]
+> For now a macOS run only confirms the order of magnitude of all seven
+> apps and that the whole pipeline (build → verify → benchmark → report)
+> works; it does not guarantee stable numbers. `taskset` inside the Docker
+> Desktop VM pins only vCPUs, and macOS exposes no way to pin a process
+> (or a VM's vCPU) to physical cores — `taskpolicy` only clamps QoS/I/O
+> priority downward, it has no CPU affinity. Server and load generator
+> therefore share physical cores at random: round-to-round spread reaches
+> 15–25 % on some routes, and two full series on the same machine came out
+> ~2× apart. Relative standings do not carry over to the Linux stand
+> either (ARM vs x86 is a legitimate part of that): on an M5, C and
+> Express take several routes that CRails leads on Linux. Formal numbers
+> come from the Linux stand only.
+
 Two environment notes are collected in [REPORT.md](REPORT.md): the exact
 build stack is pinned in [environment.md](environment.md), and the digest
 assets must be generated before the image build (the rake tasks do this

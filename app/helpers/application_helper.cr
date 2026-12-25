@@ -48,9 +48,12 @@ module ApplicationHelper
     ERB::SafeString.new("")
   end
 
-  # Rails.configuration.x.vapid.public_key (config/initializers/vapid.rb).
+  # Rails.configuration.x.vapid.public_key (config/initializers/vapid.rb):
+  # ENV.fetch("VAPID_PUBLIC_KEY", credentials.dig(:vapid, :public_key)) —
+  # ENV takes precedence; ChatLayout::VAPID_PUBLIC_KEY is the credentials
+  # fallback (bench app credentials, deterministic).
   def vapid_public_key : String
-    ChatLayout::VAPID_PUBLIC_KEY
+    ENV["VAPID_PUBLIC_KEY"]? || ChatLayout::VAPID_PUBLIC_KEY
   end
 
   # The manifest route (format suffix fixed — no route helper in the port).

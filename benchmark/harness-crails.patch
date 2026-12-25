@@ -1,5 +1,5 @@
 diff --git a/bench/compare.rb b/bench/compare.rb
-index 9e1f15f..136ddc9 100644
+index 9e1f15f..e15a562 100644
 --- a/bench/compare.rb
 +++ b/bench/compare.rb
 @@ -29,7 +29,7 @@ OptionParser.new do |parser|
@@ -11,7 +11,7 @@ index 9e1f15f..136ddc9 100644
  raise "apps must be nonempty, unique and supported" unless !apps.empty? && apps.uniq == apps && apps.all? { |app| allowed.include?(app) }
  selected_routes = options[:routes].split(",")
  raise "unknown or empty route selection" unless !selected_routes.empty? && (selected_routes - %w[room_show messages_page sidebar search avatar static_css up post_message]).empty?
-@@ -127,6 +127,8 @@ begin
+@@ -127,10 +127,16 @@ begin
        when "c" then {processes: 1, http_loops: config.fetch("CF_LOOPS", "affinity, capped at 4"), cache_bytes: config.fetch("CF_CACHE_BYTES", "67108864"), jobs: "in-process"}
        when "cpp" then {processes: 1, page_cache_mb: config.fetch("CAMPFIRE_PAGE_CACHE_MB", "32"), cable: "native", jobs: "in-process"}
        when "django" then {http_workers: config.fetch("WEB_WORKERS", config["REDIS_URL"].to_s.empty? ? "1" : "affinity, capped at 4"), runtime: "ASGI/Uvicorn", cable: "native", jobs: "leased auxiliary SQLite"}
@@ -20,7 +20,15 @@ index 9e1f15f..136ddc9 100644
        end
        unless %w[c cpp].include?(kind)
          metadata[:topology][app][:response_cache_mb] = config.fetch("CAMPFIRE_RESPONSE_CACHE_MB", "64")
-@@ -227,7 +229,7 @@ begin
+       end
++      # A hard-killed run (harness container/VM killed mid-benchmark) leaves the
++      # named container behind because --rm only cleans up on a clean exit; the
++      # benchmark is always PID 1 inside the harness, so the name is constant.
++      remove_container(container)
+       command = ["docker", "run", "-d", "--name", container, "--network", "host", "--cpuset-cpus", options[:cpus]]
+       command.concat environment(config)
+       command.concat mounts(File.join(data, "db") => "/rails/storage/db", File.join(data, "files") => "/rails/storage/files", File.join(data, "logs") => "/rails/storage/logs")
+@@ -227,7 +233,7 @@ begin
    raise "original seed changed" unless Digest::SHA256.file(File.join(options[:seed], "db/production.sqlite3")).hexdigest == original_seed_sha
    summary = apps.to_h do |app|
      rows = results.select { |row| row[:app] == app }
@@ -29,3 +37,19 @@ index 9e1f15f..136ddc9 100644
      values = summary_routes.to_h do |name|
        samples = rows.filter_map { |row| row[mixed ? :mixed_http : :http].find { |item| item.fetch("route") == name && item.fetch("conc") == 16 }&.fetch("rps") }
        [name, samples.empty? ? nil : { median_rps: median(samples), runs: samples }]
+diff --git a/bin/seed b/bin/seed
+index acf23e0..a82dda5 100755
+--- a/bin/seed
++++ b/bin/seed
+@@ -53,7 +53,10 @@ Dir.mktmpdir(".seed-", File.dirname(options[:output])) do |data|
+     SH
+   system(*command) || abort("fixture build failed")
+   FileUtils.mv(File.join(data, "db/labels.json"), File.join(data, "labels.json"))
+-  result = run("sqlite3", "-readonly", File.join(data, "db/production.sqlite3"), "PRAGMA integrity_check;").strip
++  # macOS: the container exits cleanly, so the WAL-mode db is left without
++  # -wal/-shm files; a read-only SQLite connection cannot open it (SQLITE_CANTOPEN).
++  # A writable open (which recreates -shm and cleans up on close) works everywhere.
++  result = run("sqlite3", File.join(data, "db/production.sqlite3"), "PRAGMA integrity_check;").strip
+   raise "invalid fixture: #{result}" unless result == "ok"
+   write_json(File.join(data, "source.json"), repository: "https://github.com/basecamp/once-campfire", revision: revision,
+     image: run("docker", "image", "inspect", "-f", "{{.Id}}", image).strip,

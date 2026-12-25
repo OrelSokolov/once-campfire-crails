@@ -30,11 +30,15 @@ task :report do
       measured = (data.dig("metadata", "routes") || "").split(",")
       missing = measured - medians.keys
       unless missing.empty?
-        round_rows = Dir[File.join(dir, "#{app}-*.json")].sort.map { |f| JSON.parse(File.read(f)) }
+        # Per-round files come in two shapes: docker runs write <app>-N.json
+        # as {"http" => [rows...]}, the local run writes <app>-all-rounds.json
+        # as [[row, ...], ...]. Flatten both into plain row hashes.
+        rows = Dir[File.join(File.dirname(path), "#{app}-*.json")].sort.flat_map do |f|
+          parsed = JSON.parse(File.read(f))
+          parsed.is_a?(Array) ? parsed.flatten : Array(parsed["http"])
+        end.compact
         missing.each do |route|
-          samples = round_rows.filter_map { |row|
-            row["http"]&.find { |it| it["route"] == route && it["conc"] == 16 }&.fetch("rps")
-          }
+          samples = rows.filter_map { |row| row["route"] == route && row["conc"] == 16 ? row["rps"] : nil }
           medians[route] = samples.sort[samples.size / 2] unless samples.empty?
         end
       end

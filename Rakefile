@@ -20,6 +20,7 @@
 #   rake verify[c]
 #   rake benchmark             # formal run: all applications, 3 rounds, interleaved
 #   rake benchmark[c]          # ...a single application
+#   rake benchmark:all         # every app sequentially, failures skipped, then report
 #   rake report                # summary comparison table (routes × apps) from benchmarks/
 #   rake run                   # EVERYTHING sequentially: deps→download→build→harness→verify→benchmark
 #   rake compose:build         # build the reference image from GitHub (Dockerfile.github)
@@ -35,8 +36,15 @@
 #   REBUILD=1          rebuild existing images
 #   DRY_RUN=1          print commands without executing them
 #
-# Benchmarking and verification require Linux (docker --network host, taskset in the harness);
-# on macOS only deps/download/build are available.
+# Benchmarking and verification use the official harness (docker
+# --network host, taskset, /proc — Linux). On macOS the whole flow
+# (crails included) runs inside the Docker Desktop VM: bench/compare.rb
+# executes in a helper container (campfire-bench-harness:
+# ruby + sqlite3 + taskset) with the docker socket mounted, app
+# containers and the static musl loadgen share the VM's loopback
+# (--network host). `rake verify` uses the same VM flow. Numbers are
+# self-consistent (one network/CPU envelope for every app) but are NOT
+# comparable with bare-metal Linux runs.
 #
 # The tasks themselves are split into tasks/*.rake (deps, download, build,
 # harness, benchmark, report, compose, aliases) — loaded at the bottom of
@@ -48,6 +56,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "securerandom"
 require "socket"
 require "tmpdir"
 
@@ -138,6 +147,31 @@ end
 
 def have?(tool) = system("command -v #{tool} >/dev/null 2>&1")
 
+# Docker Desktop's CLI symlinks live in /usr/local/bin, which some shells
+# (asdf-managed PATH) drop entirely — `which docker` → not found, and the
+# docker-dependent tasks fail with misleading "image not built"/"daemon down".
+# Make them independent of the invoking shell's PATH.
+unless have?("docker")
+  ENV["PATH"] = [ENV.fetch("PATH", ""), "/usr/local/bin", "/opt/homebrew/bin"]
+    .reject(&:empty?).uniq.join(File::PATH_SEPARATOR)
+end
+
+# Distinguish "docker daemon down" from "image not built": an unreachable
+# daemon must not masquerade as an unbuilt image (rake would tell you to
+# rebuild what is already there). Waits out the Docker Desktop engine boot
+# (10-30 s after the app starts); on failure shows the real docker error.
+def docker_ready?(timeout = 45)
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+  while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+    return true if system("docker", "info", out: File::NULL, err: File::NULL)
+    sleep 1
+  end
+  _, err, status = Open3.capture3("docker", "info")
+  detail = err.strip.empty? ? status.to_s : err.strip.lines.first
+  abort "Docker daemon is not reachable after #{timeout}s (docker info: #{detail}). " \
+        "Start Docker.app and let the engine finish booting, then retry."
+end
+
 def image_exists?(name)
   system("docker", "image", "inspect", name, out: File::NULL, err: File::NULL)
 end
@@ -177,14 +211,19 @@ def harness_env
   # loads bundler/setup at startup via BUNDLER_SETUP/BUNDLE_GEMFILE, while the
   # harness is not a bundler project (minitest/stdlib) and has no Gemfile tie.
   %w[BUNDLER_SETUP BUNDLE_GEMFILE BUNDLE_BIN_PATH BUNDLE_EXEC_OPTS RUBYOPT GEM_PATH GEM_HOME].each { |k| env[k] = nil }
-  # A host redis on 6379 prevents the container from binding (harness uses
-  # --network host); the Rails image already has no local redis, Elixir is
-  # switched to the external one via REDIS_URL. See REPORT.md.
+  # Redis on the app containers' shared loopback. The Rails image has no local
+  # redis (build_rails cuts the Procfile line) and talks to
+  # redis://localhost:6379; Elixir starts one in-container unless REDIS_URL
+  # points outside. On Linux that shared loopback is the host: a host redis on
+  # 6379 makes Elixir switch via REDIS_URL. On darwin the loopback belongs to
+  # the Docker Desktop VM and is provided by the cf-bench-redis sibling
+  # container (ensure_vm_redis! in run_harness_in_vm), which owns the bind on
+  # 6379 — so Elixir always switches there. See REPORT.md.
   # The dotnet app forces SSL in production mode (as Rails does); the harness
   # talks plain HTTP on the loopback interface, so the front server must not
   # redirect (README of the port: docker run -e DISABLE_SSL=1).
   env["DOTNET_BENCH_ENV"] = { "DISABLE_SSL" => "1" }.to_json
-  env["ELIXIR_BENCH_ENV"] = { REDIS_URL: "redis://127.0.0.1:6379/0" }.to_json if port_busy?(6379)
+  env["ELIXIR_BENCH_ENV"] = { REDIS_URL: "redis://127.0.0.1:6379/0" }.to_json if port_busy?(6379) || darwin?
   env
 end
 
@@ -204,6 +243,104 @@ def cpu_sets
   cores = pairs.keys.sort
   return [cores[0, 2].flat_map { |c| pairs[c] }.sort.join(","), cores[2, 4].join(",")] if cores.size >= 6
   %w[0,1,8,9 4-7]
+end
+
+# ————— macOS: the full docker benchmark flow inside the Docker Desktop VM —————
+# On a Mac the official harness cannot run as-is: taskset and /proc/loadavg are
+# Linux-only, and docker --network host binds inside the VM's loopback, which
+# the host cannot reach. Instead of patching the harness, the whole Linux flow
+# runs inside the VM: bench/compare.rb executes in a helper container
+# (ruby + sqlite3 + taskset + git) with the docker socket mounted, so app
+# containers spawn as siblings sharing the VM's loopback — the same topology
+# as a Linux host, just virtualized. Benchmarks through this path are
+# self-consistent (same network/CPU envelope for every app) but are not
+# comparable with bare-metal Linux runs.
+HARNESS_VM_IMAGE = "campfire-bench-harness:1"
+LOADGEN_LINUX    = File.join(HARNESS, "loadgen", "target", "aarch64-unknown-linux-musl", "release", "loadgen")
+LOADGEN_LINUX_TRIPLET = "aarch64-unknown-linux-musl"
+
+def vm_harness!
+  return if dry_run? || image_exists?(HARNESS_VM_IMAGE)
+  step "harness-vm: building helper image #{HARNESS_VM_IMAGE}"
+  sh!("docker", "build", "-t", HARNESS_VM_IMAGE,
+      "-f", File.join(REPO_ROOT, "benchmark", "Dockerfile.harness-vm"),
+      File.join(REPO_ROOT, "benchmark"))
+end
+
+# Static musl loadgen for the VM (pure-Rust deps — no cross toolchain needed).
+def loadgen_linux!
+  sources = Dir[File.join(HARNESS, "loadgen", "**", "*.rs")] +
+            [File.join(HARNESS, "loadgen", "Cargo.toml"), File.join(HARNESS, "loadgen", "Cargo.lock")]
+  return if File.exist?(LOADGEN_LINUX) && sources.none? { |f| File.mtime(f) > File.mtime(LOADGEN_LINUX) }
+  targets = capture!("#{ENV.fetch("HOME")}/.cargo/bin/rustup", "target", "list", "--installed").split
+  unless targets.include?(LOADGEN_LINUX_TRIPLET)
+    step "loadgen-linux: rustup target add #{LOADGEN_LINUX_TRIPLET}"
+    sh!("#{ENV.fetch("HOME")}/.cargo/bin/rustup", "target", "add", LOADGEN_LINUX_TRIPLET)
+  end
+  step "loadgen-linux: cargo build (static musl, runs inside the VM)"
+  # -C linker=rust-lld: on a macOS host rustc would drive the host clang with
+  # GNU-only ld flags; rust-lld links the static musl binary natively.
+  env = harness_env.merge("RUSTFLAGS" => "-C linker=rust-lld")
+  sh!("cargo", "build", "--release", "--locked", "--target", LOADGEN_LINUX_TRIPLET,
+      "--manifest-path", File.join(HARNESS, "loadgen", "Cargo.toml"), env: env)
+end
+
+# The VM's vCPU count (docker info), split in half: server / client.
+def vm_cpu_sets
+  return [ENV["BENCH_SERVER_CPUS"], ENV["BENCH_CLIENT_CPUS"]] if ENV["BENCH_SERVER_CPUS"] && ENV["BENCH_CLIENT_CPUS"]
+  n = Integer(capture!("docker", "info", "--format", "{{.NCPU}}"))
+  half = n / 2
+  server = (0...half).to_a.join(",")
+  client = (half...n).to_a.join(",")
+  [server, client]
+end
+
+# The "host redis" of the official topology for the darwin flow: the Docker
+# Desktop VM's host network has a loopback of its own — a redis on the Mac is
+# neither reachable from nor conflicting with the app containers. Rails
+# (redis://localhost:6379, Resque/Cable) and Elixir (REDIS_URL) share this
+# sibling container on the VM loopback, exactly like a redis on a Linux host.
+VM_REDIS_NAME  = "cf-bench-redis"
+VM_REDIS_IMAGE = ENV.fetch("BENCH_REDIS_IMAGE", "redis:7-alpine")
+
+def ensure_vm_redis!
+  state = capture!("docker", "ps", "-a", "--filter", "name=^/#{VM_REDIS_NAME}$", "--format", "{{.State}}").strip
+  return step "VM redis: #{VM_REDIS_NAME} running" if state == "running"
+  return sh!("docker", "start", VM_REDIS_NAME) unless state.empty?
+  sh!("docker", "pull", VM_REDIS_IMAGE) unless image_exists?(VM_REDIS_IMAGE)
+  sh!("docker", "run", "-d", "--name", VM_REDIS_NAME, "--network", "host", VM_REDIS_IMAGE)
+end
+
+def run_harness_in_vm(apps, extra)
+  Rake::Task["harness"].invoke # idempotent: clone/patch; fixtures via bin/seed
+  vm_harness!
+  loadgen_linux!
+  ensure_vm_redis!
+  server, client = vm_cpu_sets
+  step "VM CPU: server=#{server} client=#{client}"
+  args = ["--apps", apps.join(","), "--cpus", server, "--client-cpus", client,
+          "--rounds", ENV.fetch("BENCH_ROUNDS", "3"),
+          "--duration", ENV.fetch("BENCH_DURATION", "8")]
+  args.concat(["--routes", ENV["BENCH_ROUTES"]]) if ENV["BENCH_ROUTES"]
+  # Environment for the harness scripts inside the container. Mounts are
+  # path-preserving: compare.rb resolves app sources and data dirs at host
+  # paths, which the VM daemon must see at the same location. REPO_ROOT is
+  # mounted because bench-workspace/once-campfire-crails is a symlink to it
+  # (the harness reads git metadata of the crails "sibling" repo).
+  env = { "LOADGEN" => LOADGEN_LINUX }
+  %w[BENCH_ROUNDS BENCH_DURATION BENCH_ROUTES DOTNET_BENCH_ENV ELIXIR_BENCH_ENV
+     RAILS_BENCH_ENV GO_BENCH_ENV EXPRESS_BENCH_ENV RUST_BENCH_ENV C_BENCH_ENV].each do |key|
+    env[key] = ENV[key] if ENV[key]
+  end
+  command = ["docker", "run", "--rm",
+             "-v", "/var/run/docker.sock:/var/run/docker.sock",
+             "-v", "#{WORKSPACE}:#{WORKSPACE}",
+             "-v", "#{REPO_ROOT}:#{REPO_ROOT}",
+             *env.map { |k, v| ["-e", "#{k}=#{v}"] }.flatten,
+             "--network", "host",
+             "-w", HARNESS,
+             HARNESS_VM_IMAGE, "ruby", File.join(HARNESS, "bin", "benchmark"), *args, *extra]
+  sh!(*command, env: harness_env)
 end
 
 def app_dir(app)

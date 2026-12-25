@@ -1,0 +1,27 @@
+# Helper image for the darwin (Docker Desktop VM) benchmark flow: the official
+# harness scripts (bench/compare.rb — ruby, sqlite3 CLI, taskset, /proc/loadavg)
+# run unmodified inside the Linux VM, with the docker socket mounted so app
+# containers spawn as siblings sharing the VM's loopback (--network host) —
+# the same topology as a Linux host, just virtualized.
+# Built by `rake benchmark[<app>]` / `rake verify` on macOS (vm_harness!).
+FROM ruby:3.4-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      ffmpeg \
+      git \
+      sqlite3 \
+      util-linux \
+      curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Static docker CLI: the harness drives sibling app containers through the
+# mounted docker socket (compare.rb shells out to `docker`).
+RUN curl -fsSL https://download.docker.com/linux/static/stable/aarch64/docker-27.5.1.tgz \
+    | tar -xz -C /usr/local/bin --strip-components=1 docker/docker
+
+# Path-preserving mounts of bench-workspace are required: compare.rb resolves
+# app source dirs and bind-mount paths (data/…) daemon-side, so the paths it
+# computes inside this container must exist in the VM at the same location
+# (Docker Desktop shares /Users with the daemon).
+WORKDIR /harness

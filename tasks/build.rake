@@ -44,9 +44,11 @@ end
 def build_rails
   return unless need_image?("rails")
   dir = app_dir("rails")
-  # The `redis:` line is cut from the Procfile: a host redis on 6379 prevents
-  # the container one from binding (the harness runs --network host; Rails
-  # talks to redis://localhost:6379 anyway). See REPORT.md.
+  # The `redis:` line is cut from the Procfile: the benchmark topology provides
+  # a shared redis on the containers' loopback (on darwin — the cf-bench-redis
+  # sibling container in the VM's host network, see ensure_vm_redis! in the
+  # Rakefile; on Linux — a redis on the host), so the image runs without its
+  # own. See REPORT.md.
   Dir.mktmpdir("rails-ctx") do |ctx|
     FileUtils.cp_r(File.join(dir, "."), ctx)
     FileUtils.rm_rf(File.join(ctx, ".git"))
@@ -64,7 +66,24 @@ end
 
 def build_go
   return unless need_image?("go")
-  sh!("docker", "build", "-t", IMAGE["go"], app_dir("go"))
+  # The go Dockerfile pins Debian source versions (vips/ffmpeg .dsc + sha256)
+  # and those pins rot (deb13u1 → u2 → …): "Unable to find a source package".
+  # Resolve the current versions from the archive and pass them as build
+  # args — non-invasive (no file patching), same class of fix as the elixir
+  # toolchain pin-strip above.
+  args = %w[vips ffmpeg].flat_map do |package|
+    out = capture!("docker", "run", "--rm", "debian:trixie", "sh", "-c",
+      "echo 'deb-src http://deb.debian.org/debian trixie main' > /etc/apt/sources.list.d/src.list && " \
+      "apt-get update -qq && apt-cache showsrc #{package} | grep -m1 '^Version:' && " \
+      "apt-get source --print-uris -qq #{package} | grep '\\.dsc' | head -1")
+    version = out[/^Version: (\S+)/, 1]
+    sha = out[/SHA256:(\h+)/, 1]
+    abort "could not resolve Debian source pin for #{package}: #{out}" unless version && sha
+    prefix = package == "vips" ? "LIBVIPS" : "FFMPEG"
+    ["--build-arg", "#{prefix}_VERSION=#{version}", "--build-arg", "#{prefix}_DSC_SHA256=#{sha}"]
+  end
+  step "go: Debian source pins resolved: #{args.each_slice(2).map { |k, v| v }.join(', ')}"
+  sh!("docker", "build", *args, "-t", IMAGE["go"], app_dir("go"))
 end
 
 def build_rust
