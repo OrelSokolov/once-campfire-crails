@@ -57,7 +57,7 @@ class Rooms::DirectsController < ApplicationController
     id_list = ids.join(", ")
     Room.where(
       %(id IN (SELECT m.room_id FROM memberships m JOIN rooms r ON r.id = m.room_id
-        WHERE r.type = 'Direct'
+        WHERE r.type IN ('Direct', 'Rooms::Direct')
         GROUP BY m.room_id HAVING COUNT(*) = #{ids.size} AND SUM(m.user_id IN (#{id_list})) = #{ids.size}))).take
   end
 

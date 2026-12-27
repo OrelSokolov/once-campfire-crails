@@ -75,7 +75,7 @@ module MessageCreator
     room.unread_memberships(message)
 
     mentions = Message::Mentionee.mention_ids(body_html)
-    direct = room.type == "Direct" # STI port stores short type names
+    direct = room.direct?
     jobs = [] of Tuple(String, String)
 
     rows = conn.query_all(

@@ -71,7 +71,6 @@ class MessagesController < ApplicationController
     message = @message.not_nil!
     room = @room.not_nil!
 
-
     body_html = message_body_param
     plain = plain_text(body_html)
     # Separate local so the queue closure does not capture message and lose nil-narrowing.

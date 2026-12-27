@@ -40,7 +40,9 @@ class Users::AvatarsController < ApplicationController
     return render(plain: "avatar not found", status: 404) unless user
     blob = user.try(&.avatar_blob)
     unless blob
-      if user.try(&.role) == 2
+      # Оракул: elsif @user.bot? → render_default_bot. role — String-геттер
+      # ("bot"), предикат сравнивает raw-int.
+      if user.try(&.bot?)
         return render_default_bot(user, raw_token, cache_epoch,
           public_path: !!PublicCache.avatar_token_path?(request.path))
       end

@@ -86,8 +86,12 @@
 
 - `app/models/room.cr` (+ membership, sidebars, chat_layout): type хранится в
   двух написаниях — полный из сидов оракула (`Rooms::Open`), короткий при
-  создании портом (`Open`); все scope расширены до `IN` обеих форм;
-  `direct?` — по `rooms.name IS NULL`, не по type.
+  создании портом (`Open`); все scope расширены до `IN` обеих форм, включая
+  сырой SQL `find_existing_direct` (rooms/directs_controller) и проверку
+  direct в MessageCreator.notify (`room.direct?`); `direct?` — по
+  `rooms.name IS NULL`, не по type. `Room#destroy_later` пишет `type =
+  'Rooms::Closed'` явно: `becomes` шарда, как Rails `becomes`, копирует
+  строку как есть, а оракул зовёт `becomes!`.
 - `app/models/room.cr#gid_model_name`: gid строится от STI-класса записи с
   нормализацией короткого type к полному (иначе расходится
   signed-stream-name turbo-cable-stream-source). Ручной `to_gid_param`
@@ -144,10 +148,17 @@
   action_pack_cr ≥ 0.2.13 в params как `ActionController::UploadedFile`
   (ручной парсер удалён); nil-narrowing-воркараунд (`target = message`)
   для замыкания WriteQueue.
-- `app/controllers/messages/by_bots_controller.cr`: HTTP-ответ create —
-  turbo-stream append, а не `head :created, location:` (следует
+- `app/controllers/messages/by_bots_controller.cr`: `create` ищет комнату
+  через `bot_room` (membership-scoped, как `RoomScoped#set_room` оракула на
+  всех экшенах), пустое тело без attachment → 422 (`ensure_body_or_attachment_present`),
+  multipart `attachment` идёт в `MessageCreator.create!` (как `message_params`
+  оракула). Роут `GET …/messages/:message_id` убран — в оракуле его нет
+  (`only: index create update destroy`), а здесь он отдавал 500. Ответ
+  create — turbo-stream append, а не `head :created, location:` (следует
   express-референсу); `created_at` биндится только подзапросом (прямое
   связывание Time даёт RFC3339, расходится с форматом колонки).
+- `app/controllers/messages/boosts/by_bots_controller.cr`: бот резолвится
+  через `User.authenticate_bot` (constant-time), как в остальных bot-путях.
 - `app/controllers/messages/boosts/by_bots_controller.cr`: 422 =
   `:unprocessable_content`; лимит ≤16 code points (express-контракт).
 - `app/controllers/rooms_controller.cr`: сравнение по `created_at` —
@@ -177,7 +188,9 @@
   пробуются оба варианта.
 - `app/controllers/accounts/logos_controller.cr`: `show` вручную реализует
   `stale?`/`expires_in` (ETag `W/"account-logo-<blob-key|stock>"`);
-  `destroy` вручную чистит variant records, blob и файлы variants.
+  `destroy` вручную чистит variant records, blob и файлы variants;
+  admin-гейт — `before_action :ensure_can_administer, only: [:destroy]`
+  (Authorization, как в оракуле).
 - `app/controllers/accounts/bots_controller.cr`: `destroy` жёстко удаляет
   memberships + webhooks + бота вместо `deactivate` оракула.
 - `app/controllers/sessions/transfers_controller.cr`: PUT/PATCH обработан в
@@ -222,8 +235,24 @@
   параметр идёт в сеттер аттачмента, невыбранный файл (`filename=""`)
   парсится как nil (Rack) и не меняет аттачмент.
   `FirstRun` avatar — тот же путь (`user.avatar = file` после save).
-- `app/models/first_run.cr`: `join_code` — base64url без padding (по express
-  routes.js), а не `alphanumeric(12)` группами по 4.
+- `app/models/first_run.cr`: `join_code` — `alphanumeric(12)` группами по 4,
+  как в оракуле (заметка о base64url устарела).
+- `app/models/message.cr`: `belongs_to :room, touch: true` — как в оракуле
+  (дефолт шарда `touch = false`); `rooms.updated_at` двигается на
+  create/update/destroy сообщения, от него сортируются direct-комнаты.
+- `app/models/ban.cr`: `validate :ip_address_is_public` через предикаты
+  `Socket::IPAddress` (loopback/private/link_local) — как `IPAddr` в
+  оракуле; бан приватного IP падает RecordInvalid, а не блокирует весь app
+  (`remote_ip` без доверенного прокси fallback-ится в 127.0.0.1).
+- `app/controllers/joins_controller.cr`: `rescue ActiveRecord::RecordNotUnique`
+  → редирект на `/session/new?email_address=` (как oracle UsersController).
+  Работает только с active_record_cr ≥ 0.1.31: до этого `SQLite3::Exception`
+  (не `DB::Error`) проходил мимо rescue в `Base#save`, и `RecordNotUnique`
+  на SQLite не поднимался вовсе — rescue в first_runs_controller был мёртвым.
+  До публикации шарда патч лежит в локальном gitignored `lib/`.
+- `app/models/search.cr`: `Search.record(user, query)` — find-or-create +
+  `touch` (oracle `Current.user.searches.record`), повторный запрос не
+  плодит дубликаты в недавних.
 - `app/models/application_platform.cr`: инлайн мини-порта useragent;
   `apple_messages?` в порте `||`, в оракуле `&&` — проверить отдельно.
 - `app/models/user/bannable.cr`: `close_remote_connections` ПОСЛЕ commit
@@ -274,8 +303,13 @@
   Граница тега — первый `>` вне кавычек (браузер держит закавыченный `>`
   внутри value); незакрытый тег срезается до конца ввода (EOF в теге у
   браузера); `/` между атрибутами — разделитель, атрибуты после него
-  проверяются; в scheme-проверке URL числовые entity декодируются без
-  `;`, tab/newline вырезаются. Кейсы — script/sanitize_smoke.cr.
+  проверяются; в scheme-проверке URL числовые entity декодируются без `;`
+  (hex-префикс в обоих регистрах — `&#X6A;` браузер декодирует так же, как
+  `&#x6a;`), tab/newline вырезаются. Именованные сущности (`&colon;`,
+  `&Tab;`, `&NewLine;`) браузер декодирует тоже, а полной HTML5-таблицы
+  здесь нет — URI-атрибут с любой из них, кроме `amp/lt/gt/quot/apos`,
+  отбраковывается целиком (fail-closed; оракул просто декодирует через
+  Nokogiri и режет схему). Кейсы — script/sanitize_smoke.cr.
 - `app/helpers/chat_layout.cr`: CSRF_TOKEN — случайное значение на процесс
   (сервер CSRF не проверяет); `text_presentation` срезает
   `data-highlight-language` (race lexxy/hljs) для детерминированного паритета.

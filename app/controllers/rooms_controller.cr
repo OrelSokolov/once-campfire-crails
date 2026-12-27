@@ -147,11 +147,6 @@ class RoomsController < ApplicationController
     end
   end
 
-  # TrackedRoomVisit: cookies.permanent.
-  def remember_last_room_visited(room : Room) : Nil
-    cookies.permanent[:last_room] = room.id!
-  end
-
   # Shared create for Rooms::Opens/Closeds: a room of class klass + memberships for
   # member_ids, broadcast the sidebar link, redirect to /rooms/<id>.
   def create_room(klass : Rooms::Open.class | Rooms::Closed.class,

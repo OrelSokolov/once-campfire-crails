@@ -128,10 +128,12 @@ class Room < ApplicationRecord
   # the room's own transaction held the database's write lock, and stopped every other write, until the last one.
   # An open room is closed first, so that no one who joins the account before the job runs is let in.
   def destroy_later : Nil
-    # open? ? becomes!(Rooms::Closed) : self — the becomes() class switch
+    # open? ? becomes!(Rooms::Closed) : self — the becomes! class switch
     # must happen BEFORE save!: Rooms::Open's after_save_commit would grant
-    # membership to every active user on the way to deletion.
+    # membership to every active user on the way to deletion. becomes()
+    # copies the row as is, so the type column is set the way becomes! does.
     room = open? ? becomes(Rooms::Closed) : self
+    room.type = "Rooms::Closed" if open?
     former_member_ids = Campfire::WriteQueue.perform do
       ActiveRecord::Base.transaction do
         room.save!

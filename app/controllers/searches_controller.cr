@@ -71,11 +71,7 @@ class SearchesController < ApplicationController
   def create
     user = current_user!
     query = params["q"]?.to_s.strip
-    unless query.empty?
-      now = Time.utc
-      Search.new(user_id: user.id!, query: query,
-        created_at: now, updated_at: now).save!
-    end
+    Search.record(user, query) unless query.empty?
     redirect_to searches_url(q: query)
   end
 

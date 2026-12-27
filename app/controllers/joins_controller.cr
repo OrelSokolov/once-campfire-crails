@@ -51,6 +51,8 @@ class JoinsController < ApplicationController
     session = Session.start!(user, request.headers["User-Agent"]?, remote_ip)
     cookies.signed.permanent[:session_token] = { value: session.token!, httponly: true, same_site: :lax }
     redirect_to root_url
+  rescue ActiveRecord::RecordNotUnique
+    redirect_to new_session_url(email_address: nested("email_address"))
   end
 
   private def nested(key : String) : String
