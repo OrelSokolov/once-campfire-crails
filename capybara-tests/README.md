@@ -47,7 +47,9 @@ TARGET=rails bin/run -n /test_renders_room/  # фильтр по одному т
 Руби — `ruby >= 3.4.5` из `PATH` (asdf/rvm активированный); `PARITY_RUBY`
 пинит конкретный интерпретатор (напр. прямой инсталлятор `~/.asdf/installs/ruby/<ver>/bin/ruby`,
 миная шимы — чище для дочерних процессов oracle-таргета). `bin/run` сам чистит
-`GEM_HOME`/`GEM_PATH` и пр.
+`GEM_HOME`/`GEM_PATH` и пр. Под Homebrew-руби (`command -v ruby` → `/opt/homebrew/...`,
+4.0.x) бандл оракула не установлен — Rails-сторона падает молча; работает
+`PARITY_RUBY=~/.asdf/installs/ruby/3.4.5/bin/ruby`.
 
 Сид: `../bench-workspace/once-campfire-verification/fixtures/default/` —
 копируется в свежий каталог на каждый прогон (БД + файлы), внешние endpoint'ы

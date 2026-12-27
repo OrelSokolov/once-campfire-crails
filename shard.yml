@@ -13,13 +13,15 @@ dependencies:
   railties_cr:
     github: OrelSokolov/railties.cr
     version: ~> 0.1.16
-  # bumped явно: 0.1.28 — destroy closure codegen fix (trailing nil, тот же
+  # bumped явно: 0.1.31 — RecordNotUnique на SQLite (SQLite3::Exception не
+  # есть DB::Error; "UNIQUE constraint failed" рядом с "duplicate key")
+  # + 0.1.28 — destroy closure codegen fix (trailing nil, тот же
   # miscompile, что у __wrap_around_save: trap на brk при destroy STI-родителя)
   # + 0.1.27 attachment params routing (update!(params) → logo=<UploadedFile>)
   # + 0.1.26 has_json settings-аксессор.
   active_record_cr:
     github: OrelSokolov/active_record.cr
-    version: ~> 0.1.28
+    version: ~> 0.1.31
   # bumped явно: 0.1.5 — Preview/VideoPreviewer (ffmpeg-постер видео) +
   # Blob#representation/default_variant_format/Variation#default_to —
   # eager variants :thumb/:poster сообщений; 0.1.4 — attach(UploadedFile).
