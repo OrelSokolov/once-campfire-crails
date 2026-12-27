@@ -26,9 +26,11 @@ dependencies:
   active_storage_cr:
     github: OrelSokolov/active_storage.cr
     version: ~> 0.1.5
+  # bumped явно: 0.1.15 — process_shared на darwin (MAP_ANON, robust-мьютексы
+  # под guard); 0.1.14 — Object#in?(String) без каста (stdlib 1.22, bcrypt).
   active_support_cr:
     github: OrelSokolov/active_support.cr
-    version: ~> 0.1.13
+    version: ~> 0.1.15
   attr_reader_cr:
     github: OrelSokolov/attr_reader.cr
     version: ~> 0.1.0

@@ -26,7 +26,7 @@ shards:
 
   active_support_cr:
     git: https://github.com/orelsokolov/active_support.cr.git
-    version: 0.1.13
+    version: 0.1.15
 
   allocations_tracer:
     git: https://github.com/orelsokolov/allocations_tracer.cr.git
@@ -46,7 +46,7 @@ shards:
 
   erb_cr:
     git: https://github.com/orelsokolov/erb.cr.git
-    version: 0.1.6
+    version: 0.1.7
 
   icr:
     git: https://github.com/orelsokolov/icr.cr.git
@@ -54,7 +54,7 @@ shards:
 
   image_processing_cr:
     git: https://github.com/orelsokolov/image_processing.cr.git
-    version: 1.14.0+git.commit.0199202fdb12aa1b9cfcbcf8454db64c522f7163
+    version: 1.14.1
 
   importmap_cr:
     git: https://github.com/orelsokolov/importmap.cr.git
