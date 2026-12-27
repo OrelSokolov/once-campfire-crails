@@ -51,6 +51,24 @@ t(%(a<!DOCTYPE html>b), %(ab))
 
 # Незакрытый script — хвост срезается
 t(%(pre<script>alert(1)), %(pre))
+# Незакрытый тег разрешённого элемента тоже (в браузере его закрывает
+# следующий за телом </div>) — срезается до конца, как на EOF в теге
+t(%(pre<img src=x onerror=alert(1)), %(pre))
+t(%(pre<script src=//evil/x.js), %(pre))
+
+# "/" — разделитель атрибутов: атрибуты после него тоже проверяются
+t(%(<img/src=x onerror=alert(1)>), %(<img src=x>))
+t(%(<img src="x"/onerror=alert(1)>), %(<img src="x">))
+t(%(<a href="https://x"/onclick=alert(1)>x</a>), %(<a href="https://x">x</a>))
+
+# ">" внутри закавыченной value не закрывает тег (как в браузере)
+t(%(<img alt="a>b" onerror=alert(1)>), %(<img alt="a>b">))
+t(%(<img alt="a>b" class="c">), %(<img alt="a>b" class="c">))
+
+# Tab/newline внутри схемы URL-парсер вырезает
+t(%(<a href="jav&#x09;ascript:alert(1)">x</a>), %(<a>x</a>))
+t(%(<a href="java&#x0A;script:alert(1)">x</a>), %(<a>x</a>))
+t(%(<a href="jav&#9ascript:alert(1)">x</a>), %(<a>x</a>))
 
 # Вложенные запрещённые
 t(%(<div><object><embed src="x"></object></div>ok), %(<div></div>ok))

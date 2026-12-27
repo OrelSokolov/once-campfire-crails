@@ -92,29 +92,53 @@ module HtmlSanitizer
   # <name attr…>: a forbidden element is removed with its content up to
   # the matching </name>; an allowed one is verbatim when every
   # attribute passes, otherwise rebuilt from the passing attributes.
+  # The tag ends at the first ">" outside quotes — the browser keeps a
+  # quoted ">" inside the value. A tag left unterminated is dropped to
+  # the end of the input, as the browser does on EOF inside a tag.
   private def self.opening_tag_end(html : String, rest : String, lt : Int32, outp : IO) : Int32
-    match = rest.match(/\A<(#{TAG_NAME})([^>]*?)(\/?)>/)
-    unless match
-      outp << "<" # stray "<" — text
+    name_match = rest.match(/\A<(#{TAG_NAME})/)
+    unless name_match
+      outp << "<" # "<" without a tag name — text
       return lt + 1
     end
-    name = match[1].not_nil!.downcase
-    self_closing = !match[3]?.to_s.empty?
-    consumed = lt + match[0].bytesize # match anchored at \A of rest
+    name = name_match[1].not_nil!.downcase
+    body_start = name_match[0].bytesize # match anchored at \A of rest
+    close = tag_end(rest, body_start) || return html.bytesize
+    body = rest.byte_slice(body_start, close - body_start)
+    consumed = lt + close + 1
+    self_closing = body.ends_with?("/")
     unless ALLOWED_TAGS.includes?(name)
       return self_closing ? consumed : skip_element(html, name, consumed)
     end
 
-    attrs = parse_attributes(match[2].to_s)
+    attrs = parse_attributes(self_closing ? body.byte_slice(0, body.bytesize - 1) : body)
     if attrs.all?(&.ok)
       outp << html.byte_slice(lt, consumed - lt)
     else
-      outp << '<' << match[1].not_nil!
+      outp << '<' << name_match[1].not_nil!
       attrs.each { |a| outp << ' ' << a.raw if a.ok }
       outp << '/' if self_closing
       outp << '>'
     end
     consumed
+  end
+
+  # Byte offset (from `from`) of the ">" that closes the tag, nil when
+  # the tag is unterminated.
+  private def self.tag_end(src : String, from : Int32) : Int32?
+    quote = '\0'
+    i = from
+    while i < src.bytesize
+      byte = src.byte_at(i).chr
+      if quote == '\0'
+        return i if byte == '>'
+        quote = byte if byte == '"' || byte == '\''
+      elsif byte == quote
+        quote = '\0'
+      end
+      i += 1
+    end
+    nil
   end
 
   # Skip the content of a forbidden element up to its matching closing
@@ -171,7 +195,18 @@ module HtmlSanitizer
         window = window.byte_slice(0, window.bytesize - 1)
       end
       name_match = window.match(/\A#{ATTR_NAME}/)
-      break unless name_match && name_match.end.not_nil! > 0
+      unless name_match && name_match.end.not_nil! > 0
+        # "/" separates attributes for the browser (<img/src=x onerror=…>):
+        # skip it, the attributes after it are checked as well. Anything
+        # else unparseable fails the tag, which is then rebuilt from the
+        # attributes checked so far.
+        if src.byte_at(cursor).chr == '/'
+          cursor += 1
+          next
+        end
+        attrs << Attr.new("", false)
+        break
+      end
       name = name_match[0]
       attr_end = cursor + name.bytesize
       value : String? = nil
@@ -204,12 +239,14 @@ module HtmlSanitizer
 
   # Relative URLs without a scheme are safe; an explicit scheme must be
   # http/https/mailto. The check runs on the entity-decoded value (the
-  # browser decodes the attribute before parsing the URL); control
-  # characters and spaces before the scheme do not count as separators.
-  ENTITY = /&#(x[0-9a-fA-F]+|[0-9]+);/
+  # browser decodes the attribute before parsing the URL; a numeric
+  # reference decodes without the trailing ";"); control characters and
+  # spaces before the scheme do not count as separators, and the URL
+  # parser drops tab/newline everywhere (jav&#x09;ascript:).
+  ENTITY = /&#(x[0-9a-fA-F]+|[0-9]+);?/
 
   private def self.safe_uri?(value : String) : Bool
-    decoded = decode_entities(value)
+    decoded = decode_entities(value).gsub(/[\t\n\r]/, "")
     scheme = decoded.match(/\A[\s\x00-\x1f]*([a-zA-Z][a-zA-Z0-9+.\-]*):/)
     scheme.nil? || {"http", "https", "mailto"}.includes?(scheme[1].not_nil!.downcase)
   end
