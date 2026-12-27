@@ -240,12 +240,20 @@ module HtmlSanitizer
   # Relative URLs without a scheme are safe; an explicit scheme must be
   # http/https/mailto. The check runs on the entity-decoded value (the
   # browser decodes the attribute before parsing the URL; a numeric
-  # reference decodes without the trailing ";"); control characters and
-  # spaces before the scheme do not count as separators, and the URL
-  # parser drops tab/newline everywhere (jav&#x09;ascript:).
-  ENTITY = /&#(x[0-9a-fA-F]+|[0-9]+);?/
+  # reference decodes without the trailing ";", the hex prefix is either
+  # case); control characters and spaces before the scheme do not count as
+  # separators, and the URL parser drops tab/newline everywhere
+  # (jav&#x09;ascript:).
+  ENTITY = /&#([xX][0-9a-fA-F]+|[0-9]+);?/
+
+  # Named references are decoded by the browser too (&colon;, &Tab;,
+  # &NewLine;). The full HTML5 table is not carried here, so a URI
+  # attribute holding anything beyond the XML basics is rejected outright.
+  NAMED_ENTITY       = /&([a-zA-Z][a-zA-Z0-9]*);/
+  PLAIN_NAMED_ENTITY = %w(amp AMP lt LT gt GT quot QUOT apos)
 
   private def self.safe_uri?(value : String) : Bool
+    return false unless value.scan(NAMED_ENTITY).all? { |m| PLAIN_NAMED_ENTITY.includes?(m[1].not_nil!) }
     decoded = decode_entities(value).gsub(/[\t\n\r]/, "")
     scheme = decoded.match(/\A[\s\x00-\x1f]*([a-zA-Z][a-zA-Z0-9+.\-]*):/)
     scheme.nil? || {"http", "https", "mailto"}.includes?(scheme[1].not_nil!.downcase)
@@ -259,7 +267,7 @@ module HtmlSanitizer
       match_end = match_begin + match[0].not_nil!.bytesize
       outp << value.byte_slice(pos, match_begin - pos)
       token = match[1].not_nil!
-      codepoint = token.starts_with?('x') ? token[1..].to_i?(16) : token.to_i?
+      codepoint = token.starts_with?('x') || token.starts_with?('X') ? token[1..].to_i?(16) : token.to_i?
       if codepoint && codepoint > 0 && codepoint < 0xD800
         outp << codepoint.chr
       else

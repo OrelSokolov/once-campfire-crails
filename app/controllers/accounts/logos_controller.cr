@@ -1,5 +1,6 @@
 class Accounts::LogosController < ApplicationController
   allow_unauthenticated_access only: [:show]
+  before_action :ensure_can_administer, only: [:destroy]
 
   def show
     account = Account.take
@@ -28,8 +29,6 @@ class Accounts::LogosController < ApplicationController
   end
 
   def destroy
-    user = current_user!
-    return render(plain: "forbidden", status: 403) unless user.administrator?
     if (attachment = Account.take.try(&.logo_attachment))
       blob_id = attachment.blob_id
       attachment.destroy

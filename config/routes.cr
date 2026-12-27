@@ -92,7 +92,6 @@ CRails.application.routes.draw do
     scope path: ":bot_key", as: :bot do
       post   "messages", to: "messages/by_bots#create"
       get    "messages", to: "messages/by_bots#index"
-      get    "messages/:message_id", to: "messages/by_bots#show"
       patch  "messages/:message_id", to: "messages/by_bots#update"
       put    "messages/:message_id", to: "messages/by_bots#update"
       delete "messages/:message_id", to: "messages/by_bots#destroy"

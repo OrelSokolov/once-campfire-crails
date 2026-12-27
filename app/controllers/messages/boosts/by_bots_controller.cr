@@ -84,12 +84,6 @@ class Messages::Boosts::ByBotsController < ApplicationController
   end
 
   private def bot_from_key : User?
-    bot_key = params["bot_key"].to_s
-    dash = bot_key.index('-')
-    if dash && (bot_id = bot_key[0, dash].to_i64?)
-      User.where(
-        "id = ? AND bot_token = ? AND role = 2 AND status = 0",
-        bot_id, bot_key[(dash + 1)..]).take
-    end
+    User.authenticate_bot(params["bot_key"].to_s)
   end
 end

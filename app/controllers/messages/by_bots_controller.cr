@@ -4,12 +4,11 @@ class Messages::ByBotsController < ApplicationController
   include RawRequestBody
   helper :messages
 
-
   allow_bot_access
   skip_before_action :require_authentication
 
   before_action :require_bot, except: [:create]
-  before_action :set_room, only: [:index, :show, :update, :destroy]
+  before_action :set_room, only: [:index, :update, :destroy]
   before_action :set_message, only: [:update, :destroy]
   before_action :ensure_can_administer, only: [:update, :destroy]
 
@@ -47,27 +46,27 @@ class Messages::ByBotsController < ApplicationController
     render(template: "messages/by_bots/index")
   end
 
-  def show
-    render(template: "messages/by_bots/show")
-  end
-
+  # set_room is the membership-scoped lookup for create too (RoomScoped):
+  # the bot may only post into rooms it is a member of.
   def create
     return head(:payload_too_large) if upload_too_large?
-    room = Room.find?(params["id"].to_s.to_i64)
-    unless room
-      response.status = :not_found
-      return render(plain: "Room not found")
-    end
-    room = room.not_nil!
     bot = bot_from_key
     return render(plain: "invalid bot key", status: 404) unless bot
+    bot = bot.not_nil!
+    room = bot_room(bot)
+    return render(plain: "Not Found", status: :not_found) unless room
+    room = room.not_nil!
 
-    plain = raw_request_body
+    # ensure_body_or_attachment_present: a multipart attachment wins over
+    # the raw body (message_params).
+    upload = bot_attachment_param
+    plain = upload ? "" : raw_request_body
+    return head(:unprocessable_content) if plain.strip.empty? && upload.nil?
     body_html = HTML.escape(plain)
     client_message_id = UUID.random.to_s
 
     message = MessageCreator.create!(room, bot, body_html, client_message_id,
-      base_url: origin)
+      attachment: upload, base_url: origin)
 
     message_html = ChatLayout.message_dom(message, room, bot, base_url: origin).chomp
     # messages/create.turbo_stream.erb inline (the bot API answers with the
@@ -80,7 +79,6 @@ class Messages::ByBotsController < ApplicationController
     bot = bot_from_key.not_nil!
     room = @room.not_nil!
     message = @message.not_nil!
-
 
     plain = raw_request_body
     body_html = HTML.escape(plain)
@@ -108,7 +106,6 @@ class Messages::ByBotsController < ApplicationController
     message = @message.not_nil!
 
     message.destroy
-
 
     broadcast_remove_to([room, "messages"], target: "message_#{message.id!}")
     head(:no_content)
@@ -153,6 +150,15 @@ class Messages::ByBotsController < ApplicationController
     User.authenticate_bot(params["bot_key"].to_s)
   end
 
+  # A multipart file part is parsed into params as ActionController::UploadedFile
+  # (see MessagesController#message_attachment_param).
+  private def bot_attachment_param : MessageCreator::UploadedFile?
+    if (v = params["attachment"]?).is_a?(ActionController::UploadedFile)
+      MessageCreator::UploadedFile.new(v.filename, v.content_type, v.body.to_slice)
+    end
+  end
+
+  # RoomScoped#set_room: the room must be among the bot's memberships.
   private def bot_room(bot : User) : Room?
     room = Room.find?(params["id"].to_s.to_i64)
     return nil unless room
@@ -165,7 +171,7 @@ class Messages::ByBotsController < ApplicationController
     room_id = room.id!
     anchor = params["before"]?
     after_anchor = params["after"]?
-    if (anchor_id = anchor.try(&.to_s.to_i64?)) || (anchor_id = after_anchor.try(&.to_s.to_i64))
+    if (anchor_id = anchor.try(&.to_s.to_i64?)) || (anchor_id = after_anchor.try(&.to_s.to_i64?))
       pivot = ActiveRecord::Base.connection.query_one?(
         "SELECT created_at FROM messages WHERE id = ? AND room_id = ?",
         anchor_id.not_nil!, room_id, as: Time)

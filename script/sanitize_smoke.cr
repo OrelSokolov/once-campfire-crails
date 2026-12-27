@@ -69,6 +69,18 @@ t(%(<img alt="a>b" class="c">), %(<img alt="a>b" class="c">))
 t(%(<a href="jav&#x09;ascript:alert(1)">x</a>), %(<a>x</a>))
 t(%(<a href="java&#x0A;script:alert(1)">x</a>), %(<a>x</a>))
 t(%(<a href="jav&#9ascript:alert(1)">x</a>), %(<a>x</a>))
+# Hex-префикс в обоих регистрах — браузер декодирует &#X6A; так же, как &#x6a;
+t(%(<a href="&#X6A;avascript:alert(1)">x</a>), %(<a>x</a>))
+t(%(<a href="javascri&#X70;t:alert(1)">x</a>), %(<a>x</a>))
+
+# Именованные сущности браузер декодирует тоже (&colon; → ":", &Tab;/&NewLine;
+# вырезает URL-парсер). Без полной HTML5-таблицы такие URI-атрибуты
+# отбраковываются целиком; &amp; в query — легитимен
+t(%(<a href="javascript&colon;alert(1)">x</a>), %(<a>x</a>))
+t(%(<a href="java&Tab;script:alert(1)">x</a>), %(<a>x</a>))
+t(%(<a href="java&NewLine;script:alert(1)">x</a>), %(<a>x</a>))
+t(%(<img src="&#X6A;avascript:alert(1)">), %(<img>))
+t(%(<a href="https://x.co/?a=1&amp;b=2">ok</a>), %(<a href="https://x.co/?a=1&amp;b=2">ok</a>))
 
 # Вложенные запрещённые
 t(%(<div><object><embed src="x"></object></div>ok), %(<div></div>ok))
